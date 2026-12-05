@@ -4,7 +4,8 @@ import { supabase } from "@/lib/supabase/client";
 export type UserRole =
     | "admin"
     | "teacher"
-    | "student";
+    | "student"
+    | "parent";
 
 export type SchoolMembership = {
     school_id: string;
@@ -65,7 +66,8 @@ export async function getCurrentSchoolMembership(): Promise<{
     if (
         membership.role !== "admin" &&
         membership.role !== "teacher" &&
-        membership.role !== "student"
+        membership.role !== "student" &&
+        membership.role !== "parent"
     ) {
         return {
             membership: null,

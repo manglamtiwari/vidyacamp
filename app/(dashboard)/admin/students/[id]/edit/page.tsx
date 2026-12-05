@@ -110,6 +110,12 @@ const sections: { title: string; fields: Field[] }[] = [
             { key: "parent_name", label: "Parent Name" },
             { key: "parent_phone", label: "Parent Phone", type: "tel" },
             { key: "parent_email", label: "Parent Email", type: "email" },
+                    {
+            key: "parent_relationship",
+            label: "Parent Relationship",
+            type: "select",
+            options: ["father", "mother", "guardian"],
+        },
             { key: "father_name", label: "Father's Name" },
             { key: "father_phone", label: "Father's Phone", type: "tel" },
             { key: "father_alternate_phone", label: "Father's Alternate Phone", type: "tel" },

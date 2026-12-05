@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 import { getUserRole } from "@/lib/getUserRole";
@@ -40,6 +41,7 @@ type Student = {
     parent_name: string | null;
     parent_phone: string | null;
     parent_email: string | null;
+    parent_relationship: "father" | "mother" | "guardian" | null;
 
     father_name: string | null;
     father_phone: string | null;
@@ -245,6 +247,47 @@ export default function AdminUsersPage() {
 
     const [isCheckingAccess, setIsCheckingAccess] = useState(true);
     const [isLoading, setIsLoading] = useState(true);
+    const [openStudentMenu, setOpenStudentMenu] = useState<{
+        studentId: string;
+        top: number;
+        left: number;
+    } | null>(null);
+
+    useEffect(() => {
+        if (!openStudentMenu) return;
+
+        const handleOutsideClick = (event: MouseEvent) => {
+            const target = event.target as HTMLElement;
+
+            if (
+                target.closest("[data-student-menu-panel]") ||
+                target.closest("[data-student-menu-trigger]")
+            ) {
+                return;
+            }
+
+            setOpenStudentMenu(null);
+        };
+
+        const handleScroll = () => {
+            setOpenStudentMenu(null);
+        };
+
+        const handleResize = () => {
+            setOpenStudentMenu(null);
+        };
+
+        document.addEventListener("mousedown", handleOutsideClick);
+        window.addEventListener("scroll", handleScroll, true);
+        window.addEventListener("resize", handleResize);
+
+        return () => {
+            document.removeEventListener("mousedown", handleOutsideClick);
+            window.removeEventListener("scroll", handleScroll, true);
+            window.removeEventListener("resize", handleResize);
+        };
+    }, [openStudentMenu]);
+
     const [isSaving, setIsSaving] = useState(false);
     // student id generate
 
@@ -255,6 +298,12 @@ export default function AdminUsersPage() {
 
     const [selectedAccountStudentIds, setSelectedAccountStudentIds] = useState<string[]>([]);
     const [isBulkRegenerating, setIsBulkRegenerating] = useState(false);
+
+    // Parent account actions use their own selection, separate from student logins.
+    const [selectedParentStudentIds, setSelectedParentStudentIds] = useState<string[]>([]);
+    const [parentBulkAction, setParentBulkAction] = useState<
+        "generate" | "resend" | "reset" | null
+    >(null);
 
     const [credentialModalData, setCredentialModalData] =
         useState<CredentialModalData | null>(null);
@@ -522,6 +571,7 @@ last_updated,
     parent_name,
     parent_phone,
     parent_email,
+    parent_relationship,
 
     father_name,
     father_phone,
@@ -1547,6 +1597,168 @@ must_change_password
     }
 
 
+
+    function getParentEligibleStudents() {
+        return students.filter((student) =>
+            student.is_active &&
+            !!student.parent_name?.trim() &&
+            !!student.parent_email?.trim() &&
+            !!student.parent_relationship &&
+            ["father", "mother", "guardian"].includes(student.parent_relationship)
+        );
+    }
+
+    function toggleParentStudentSelection(studentId: string) {
+        setSelectedParentStudentIds((current) =>
+            current.includes(studentId)
+                ? current.filter((id) => id !== studentId)
+                : [...current, studentId]
+        );
+    }
+
+    // One table checkbox controls every bulk action applicable to that student.
+    function toggleStudentActionSelection(student: Student) {
+        const isSelected =
+            selectedParentStudentIds.includes(student.id) ||
+            selectedStudentIds.includes(student.id) ||
+            selectedAccountStudentIds.includes(student.id);
+
+        const canUseParentActions =
+            student.is_active &&
+            !!student.parent_name?.trim() &&
+            !!student.parent_email?.trim() &&
+            !!student.parent_relationship &&
+            ["father", "mother", "guardian"].includes(student.parent_relationship);
+        const canGenerateStudentAccount = isStudentAccountEligible(student);
+        const canRegenerateStudentPassword =
+            student.is_active && !!student.user_id && !!student.login_username;
+
+        if (isSelected) {
+            setSelectedParentStudentIds((current) => current.filter((id) => id !== student.id));
+            setSelectedStudentIds((current) => current.filter((id) => id !== student.id));
+            setSelectedAccountStudentIds((current) => current.filter((id) => id !== student.id));
+            return;
+        }
+
+        if (canUseParentActions) {
+            setSelectedParentStudentIds((current) => [...new Set([...current, student.id])]);
+        }
+        if (canGenerateStudentAccount) {
+            setSelectedStudentIds((current) => [...new Set([...current, student.id])]);
+        }
+        if (canRegenerateStudentPassword) {
+            setSelectedAccountStudentIds((current) => [...new Set([...current, student.id])]);
+        }
+    }
+
+    function toggleSelectAllStudentActions() {
+        const parentIds = getParentEligibleStudents().map((student) => student.id);
+        const generateIds = getVisibleEligibleStudents().map((student) => student.id);
+        const regenerateIds = getVisibleStudentsWithAccounts().map((student) => student.id);
+        const allSelected =
+            parentIds.every((id) => selectedParentStudentIds.includes(id)) &&
+            generateIds.every((id) => selectedStudentIds.includes(id)) &&
+            regenerateIds.every((id) => selectedAccountStudentIds.includes(id)) &&
+            parentIds.length + generateIds.length + regenerateIds.length > 0;
+
+        if (allSelected) {
+            setSelectedParentStudentIds((current) => current.filter((id) => !parentIds.includes(id)));
+            setSelectedStudentIds((current) => current.filter((id) => !generateIds.includes(id)));
+            setSelectedAccountStudentIds((current) => current.filter((id) => !regenerateIds.includes(id)));
+        } else {
+            setSelectedParentStudentIds((current) => [...new Set([...current, ...parentIds])]);
+            setSelectedStudentIds((current) => [...new Set([...current, ...generateIds])]);
+            setSelectedAccountStudentIds((current) => [...new Set([...current, ...regenerateIds])]);
+        }
+    }
+
+    function toggleSelectAllParentEligibleStudents() {
+        const eligibleIds = getParentEligibleStudents().map((student) => student.id);
+        const allSelected = eligibleIds.length > 0 &&
+            eligibleIds.every((id) => selectedParentStudentIds.includes(id));
+
+        setSelectedParentStudentIds((current) =>
+            allSelected
+                ? current.filter((id) => !eligibleIds.includes(id))
+                : Array.from(new Set([...current, ...eligibleIds]))
+        );
+    }
+
+    async function handleBulkParentAction(
+        action: "generate" | "resend" | "reset"
+    ) {
+        if (!selectedParentStudentIds.length) {
+            alert("Please select at least one student with saved parent details.");
+            return;
+        }
+        if (selectedParentStudentIds.length > 100) {
+            alert("Please select no more than 100 students at a time.");
+            return;
+        }
+
+        const labels = {
+            generate: "Generate or link parent accounts",
+            resend: "Resend parent password setup emails",
+            reset: "Send parent password reset emails",
+        };
+        if (!window.confirm(`${labels[action]} for ${selectedParentStudentIds.length} selected students?`)) {
+            return;
+        }
+
+        setParentBulkAction(action);
+        try {
+            const { data: { session }, error: sessionError } = await supabase.auth.getSession();
+            if (sessionError || !session?.access_token) {
+                throw new Error("Your session has expired. Please log in again.");
+            }
+
+            const endpoint = action === "generate"
+                ? "/api/admin/generate-parent-account"
+                : action === "resend"
+                    ? "/api/admin/resend-parent-invite"
+                    : "/api/admin/reset-parent-password";
+
+            const failures: string[] = [];
+            const succeeded: string[] = [];
+
+            for (const studentId of selectedParentStudentIds) {
+                const student = students.find((item) => item.id === studentId);
+                if (!student) continue;
+                try {
+                    const response = await fetch(endpoint, {
+                        method: "POST",
+                        headers: {
+                            "Content-Type": "application/json",
+                            Authorization: `Bearer ${session.access_token}`,
+                        },
+                        body: JSON.stringify({ studentId }),
+                    });
+                    const result = await response.json();
+                    if (!response.ok) {
+                        throw new Error(result.error || "Request failed.");
+                    }
+                    succeeded.push(student.name);
+                } catch (error) {
+                    failures.push(`${student.name}: ${error instanceof Error ? error.message : "Request failed."}`);
+                }
+            }
+
+            const failedIds = selectedParentStudentIds.filter((id) => {
+                const student = students.find((item) => item.id === id);
+                return !!student && failures.some((failure) => failure.startsWith(`${student.name}:`));
+            });
+            setSelectedParentStudentIds(failedIds);
+            alert(
+                `${labels[action]} completed.\n\nSuccessful: ${succeeded.length}\nFailed: ${failures.length}` +
+                (failures.length ? `\n\nFailures:\n${failures.join("\n")}` : "")
+            );
+            await loadPeople();
+        } catch (error) {
+            alert(error instanceof Error ? error.message : "Parent account action failed.");
+        } finally {
+            setParentBulkAction(null);
+        }
+    }
 
     function copyAllCredentials() {
         if (!credentialModalData?.credentials.length) return;
@@ -4257,6 +4469,8 @@ must_change_password
                                         >
                                             Clear Filters
                                         </button>
+
+
                                         <span className="ml-auto text-sm text-gray-500 self-center">
                                             Showing{" "}
                                             {
@@ -4393,6 +4607,44 @@ must_change_password
 
                                     {/* ROW 2: Actions & Count */}
                                     <div className="flex flex-wrap items-center gap-3">
+                                        <div className="w-full border-t pt-3 mt-1 flex flex-wrap items-center gap-3">
+                                            <button
+                                                type="button"
+                                                onClick={toggleSelectAllParentEligibleStudents}
+                                                disabled={getParentEligibleStudents().length === 0 || parentBulkAction !== null}
+                                                className="border rounded-md px-3 py-2 text-sm disabled:opacity-50"
+                                            >
+                                                {getParentEligibleStudents().length > 0 &&
+                                                    getParentEligibleStudents().every((student) => selectedParentStudentIds.includes(student.id))
+                                                    ? "Deselect All Parent-Eligible"
+                                                    : "Select All Parent-Eligible"}
+                                            </button>
+                                            <span className="text-sm text-purple-700">{selectedParentStudentIds.length} parent selected</span>
+                                            <button
+                                                type="button"
+                                                onClick={() => handleBulkParentAction("generate")}
+                                                disabled={!selectedParentStudentIds.length || parentBulkAction !== null}
+                                                className="rounded-lg bg-purple-600 px-4 py-2 text-sm text-white hover:bg-purple-700 disabled:opacity-50"
+                                            >
+                                                {parentBulkAction === "generate" ? "Generating..." : "Generate / Link Parent Accounts"}
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => handleBulkParentAction("resend")}
+                                                disabled={!selectedParentStudentIds.length || parentBulkAction !== null}
+                                                className="rounded-lg border border-amber-400 px-4 py-2 text-sm text-amber-700 hover:bg-amber-50 disabled:opacity-50"
+                                            >
+                                                {parentBulkAction === "resend" ? "Sending..." : "Resend Setup Emails"}
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => handleBulkParentAction("reset")}
+                                                disabled={!selectedParentStudentIds.length || parentBulkAction !== null}
+                                                className="rounded-lg border border-orange-400 px-4 py-2 text-sm text-orange-700 hover:bg-orange-50 disabled:opacity-50"
+                                            >
+                                                {parentBulkAction === "reset" ? "Sending..." : "Send Password Reset Emails"}
+                                            </button>
+                                        </div>
                                         <button
                                             type="button"
                                             onClick={toggleSelectAllEligibleStudents}
@@ -4718,46 +4970,24 @@ must_change_password
                                                 <th className="text-left p-4">Admission No.</th> */}
 
                                             <tr>
-                                                {/* <th className="p-4">
-                                                    <input
-                                                        type="checkbox"
-                                                        checked={
-                                                            getVisibleEligibleStudents().length > 0 &&
-                                                            getVisibleEligibleStudents().every((student) =>
-                                                                selectedStudentIds.includes(student.id)
-                                                            )
-                                                        }
-                                                        onChange={toggleSelectAllEligibleStudents}
-                                                        aria-label="Select all eligible students"
-                                                    />
-                                                </th> */}
-
-                                                <th className="p-4">
+                                                <th className="p-4 text-center">
                                                     <input
                                                         type="checkbox"
                                                         checked={
                                                             (() => {
-                                                                const eligibleIds = getVisibleEligibleStudents().map(
-                                                                    (student) => student.id
-                                                                );
-
-                                                                const accountIds = getVisibleStudentsWithAccounts().map(
-                                                                    (student) => student.id
-                                                                );
-
+                                                                const parentIds = getParentEligibleStudents().map((student) => student.id);
+                                                                const generateIds = getVisibleEligibleStudents().map((student) => student.id);
+                                                                const regenerateIds = getVisibleStudentsWithAccounts().map((student) => student.id);
                                                                 return (
-                                                                    eligibleIds.length + accountIds.length > 0 &&
-                                                                    eligibleIds.every((id) =>
-                                                                        selectedStudentIds.includes(id)
-                                                                    ) &&
-                                                                    accountIds.every((id) =>
-                                                                        selectedAccountStudentIds.includes(id)
-                                                                    )
+                                                                    parentIds.length + generateIds.length + regenerateIds.length > 0 &&
+                                                                    parentIds.every((id) => selectedParentStudentIds.includes(id)) &&
+                                                                    generateIds.every((id) => selectedStudentIds.includes(id)) &&
+                                                                    regenerateIds.every((id) => selectedAccountStudentIds.includes(id))
                                                                 );
                                                             })()
                                                         }
-                                                        onChange={toggleSelectAllSelectableStudents}
-                                                        aria-label="Select or deselect all selectable students"
+                                                        onChange={toggleSelectAllStudentActions}
+                                                        aria-label="Select all students eligible for available account actions"
                                                     />
                                                 </th>
 
@@ -4844,21 +5074,21 @@ must_change_password
                                                         //     </td>
 
                                                         <tr key={student.id} className="border-t">
-
                                                             <td className="p-4 text-center">
-                                                                {student.is_active && student.user_id && student.login_username ? (
+                                                                {student.is_active && (
+                                                                    (student.parent_name?.trim() && student.parent_email?.trim() && student.parent_relationship && ["father", "mother", "guardian"].includes(student.parent_relationship)) ||
+                                                                    (student.user_id && student.login_username) ||
+                                                                    isStudentAccountEligible(student)
+                                                                ) ? (
                                                                     <input
                                                                         type="checkbox"
-                                                                        checked={selectedAccountStudentIds.includes(student.id)}
-                                                                        onChange={() => toggleAccountStudentSelection(student.id)}
-                                                                        aria-label={`Select ${student.name} for password regeneration`}
-                                                                    />
-                                                                ) : isStudentAccountEligible(student) ? (
-                                                                    <input
-                                                                        type="checkbox"
-                                                                        checked={selectedStudentIds.includes(student.id)}
-                                                                        onChange={() => toggleStudentSelection(student.id)}
-                                                                        aria-label={`Select ${student.name} for account generation`}
+                                                                        checked={
+                                                                            selectedParentStudentIds.includes(student.id) ||
+                                                                            selectedAccountStudentIds.includes(student.id) ||
+                                                                            selectedStudentIds.includes(student.id)
+                                                                        }
+                                                                        onChange={() => toggleStudentActionSelection(student)}
+                                                                        aria-label={`Select ${student.name} for available account actions`}
                                                                     />
                                                                 ) : null}
                                                             </td>
@@ -4913,107 +5143,184 @@ must_change_password
                                                                 </span>
                                                             </td>
                                                             {/* <td className="p-4"> */}
+
+
+
+                                                            
                                                             <td className="sticky right-0 z-10 bg-white p-4 whitespace-nowrap">
-                                                                <div className="flex justify-end gap-2">
 
 
 
-                                                                    {student.is_active &&
-                                                                        !student.user_id &&
-                                                                        !student.login_username &&
-                                                                        (() => {
-                                                                            const className =
-                                                                                classes.find((item) => item.id === student.class_id)?.name || "";
 
-                                                                            const normalized = className.trim().toLowerCase();
 
-                                                                            const isEligible =
-                                                                                !/\b(nursery|lkg|ukg|kg|kindergarten)\b/.test(normalized) &&
-                                                                                /\b(10|[1-9])\b/.test(normalized);
+                                                                <div className="flex justify-end">
+                                                                    <button
+                                                                        type="button"
+                                                                        data-student-menu-trigger
+                                                                        onClick={(e) => {
+                                                                            if (openStudentMenu?.studentId === student.id) {
+                                                                                setOpenStudentMenu(null);
+                                                                                return;
+                                                                            }
 
-                                                                            return isEligible ? (
+                                                                            const rect = e.currentTarget.getBoundingClientRect();
+                                                                            const menuWidth = 224;
+                                                                            // const menuHeight = 280;
+
+                                                                            const menuHeight = 200;
+
+                                                                            const left = Math.max(
+                                                                                8,
+                                                                                Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - 8)
+                                                                            );
+
+                                                                            let top = rect.bottom + 8;
+
+                                                                            if (top + menuHeight > window.innerHeight - 8) {
+                                                                                top = rect.top - menuHeight - 8;
+                                                                            }
+
+                                                                            top = Math.max(8, top);
+
+                                                                            setOpenStudentMenu({
+                                                                                studentId: student.id,
+                                                                                top,
+                                                                                left,
+                                                                            });
+                                                                        }}
+                                                                        className="w-10 h-10 rounded-lg border border-gray-300 hover:bg-gray-100 text-gray-700 text-2xl leading-none"
+                                                                        aria-label={`Actions for ${student.name}`}
+                                                                        title="Student actions"
+                                                                    >
+                                                                        ⋮
+                                                                    </button>
+
+                                                                    {/* {openStudentMenu?.studentId === student.id && ( */}
+                                                                    {openStudentMenu?.studentId === student.id &&
+                                                                        typeof document !== "undefined" &&
+                                                                        createPortal(
+                                                                            <div
+                                                                                data-student-menu-panel
+                                                                                className="fixed w-56 bg-white border border-gray-200 rounded-xl shadow-xl z-[1000] py-2"
+                                                                                style={{
+                                                                                    top: openStudentMenu.top,
+                                                                                    left: openStudentMenu.left,
+                                                                                }}
+                                                                            >
                                                                                 <button
                                                                                     type="button"
-                                                                                    onClick={() => handleGenerateStudentAccount(student)}
-                                                                                    disabled={generatingStudentId === student.id}
-                                                                                    className="px-4 py-2 rounded-lg border border-blue-300 text-blue-700 hover:bg-blue-50 disabled:opacity-50"
+                                                                                    onClick={() => {
+                                                                                        setOpenStudentMenu(null);
+                                                                                        router.push(`/admin/students/${student.id}`);
+                                                                                    }}
+                                                                                    className="w-full text-left px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-100"
                                                                                 >
-                                                                                    {generatingStudentId === student.id
-                                                                                        ? "Generating..."
-                                                                                        : "Generate Account"}
+                                                                                    View Profile
                                                                                 </button>
-                                                                            ) : null;
-                                                                        })()}
 
+                                                                                <button
+                                                                                    type="button"
+                                                                                    onClick={() => {
+                                                                                        setOpenStudentMenu(null);
+                                                                                        router.push(`/admin/students/${student.id}/edit`);
+                                                                                    }}
+                                                                                    className="w-full text-left px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-100"
+                                                                                >
+                                                                                    Edit Student
+                                                                                </button>
 
+                                                                                {student.is_active &&
+                                                                                    !student.user_id &&
+                                                                                    !student.login_username &&
+                                                                                    (() => {
+                                                                                        const className =
+                                                                                            classes.find(
+                                                                                                (item) => item.id === student.class_id
+                                                                                            )?.name || "";
 
+                                                                                        const normalized = className.trim().toLowerCase();
 
-                                                                    {student.is_active &&
-                                                                        student.user_id &&
-                                                                        student.login_username && (
-                                                                            <button
-                                                                                type="button"
-                                                                                onClick={() => handleRegenerateStudentPassword(student)}
-                                                                                disabled={regeneratingStudentId === student.id}
-                                                                                className="px-4 py-2 rounded-lg border border-orange-300 text-orange-700 hover:bg-orange-50 disabled:opacity-50"
-                                                                            >
-                                                                                {regeneratingStudentId === student.id
-                                                                                    ? "Regenerating..."
-                                                                                    : "Regenerate Password"}
-                                                                            </button>
+                                                                                        const isEligible =
+                                                                                            !/\b(nursery|lkg|ukg|kg|kindergarten)\b/.test(normalized) &&
+                                                                                            /\b(10|[1-9])\b/.test(normalized);
+
+                                                                                        return isEligible ? (
+                                                                                            <button
+                                                                                                type="button"
+                                                                                                onClick={() => {
+                                                                                                    setOpenStudentMenu(null);
+                                                                                                    handleGenerateStudentAccount(student);
+                                                                                                }}
+                                                                                                disabled={generatingStudentId === student.id}
+                                                                                                className="w-full text-left px-4 py-2.5 text-sm text-blue-700 hover:bg-blue-50 disabled:opacity-50"
+                                                                                            >
+                                                                                                {generatingStudentId === student.id
+                                                                                                    ? "Generating..."
+                                                                                                    : "Generate Account"}
+                                                                                            </button>
+                                                                                        ) : null;
+                                                                                    })()}
+
+                                                                                {student.is_active &&
+                                                                                    student.user_id &&
+                                                                                    student.login_username && (
+                                                                                        <button
+                                                                                            type="button"
+                                                                                            onClick={() => {
+                                                                                                setOpenStudentMenu(null);
+                                                                                                handleRegenerateStudentPassword(student);
+                                                                                            }}
+                                                                                            disabled={regeneratingStudentId === student.id}
+                                                                                            className="w-full text-left px-4 py-2.5 text-sm text-orange-700 hover:bg-orange-50 disabled:opacity-50"
+                                                                                        >
+                                                                                            {regeneratingStudentId === student.id
+                                                                                                ? "Regenerating..."
+                                                                                                : "Regenerate Password"}
+                                                                                        </button>
+                                                                                    )}
+
+                                                                                <div className="my-1 border-t border-gray-100" />
+
+                                                                                {student.is_active ? (
+                                                                                    <button
+                                                                                        type="button"
+                                                                                        onClick={() => {
+                                                                                            setOpenStudentMenu(null);
+                                                                                            handleDeactivateStudent(student);
+                                                                                        }}
+                                                                                        className="w-full text-left px-4 py-2.5 text-sm text-red-600 hover:bg-red-50"
+                                                                                    >
+                                                                                        Deactivate Student
+                                                                                    </button>
+                                                                                ) : (
+                                                                                    <button
+                                                                                        type="button"
+                                                                                        onClick={() => {
+                                                                                            setOpenStudentMenu(null);
+                                                                                            handleRestoreStudent(student);
+                                                                                        }}
+                                                                                        className="w-full text-left px-4 py-2.5 text-sm text-emerald-700 hover:bg-emerald-50"
+                                                                                    >
+                                                                                        Activate Student
+                                                                                    </button>
+                                                                                )}
+                                                                            </div>
+                                                                            // )}
+                                                                            ,
+                                                                            document.body
                                                                         )}
-
-
-
-                                                                    <button
-                                                                        type="button"
-                                                                        onClick={() =>
-                                                                            router.push(`/admin/students/${student.id}`)
-                                                                        }
-                                                                        className="px-4 py-2 rounded-lg border border-emerald-300 text-emerald-700 hover:bg-emerald-50"
-                                                                    >
-                                                                        View Profile
-                                                                    </button>
-
-                                                                    <button
-                                                                        type="button"
-                                                                        onClick={() =>
-                                                                            router.push(`/admin/students/${student.id}/edit`)
-                                                                        }
-                                                                        className="px-4 py-2 rounded-lg border border-gray-300 hover:bg-gray-50"
-                                                                    >
-                                                                        Edit
-                                                                    </button>
-
-
-
-                                                                    {student.is_active ? (
-                                                                        <button
-                                                                            type="button"
-                                                                            onClick={() =>
-                                                                                handleDeactivateStudent(
-                                                                                    student
-                                                                                )
-                                                                            }
-                                                                            className="px-4 py-2 rounded-lg border border-red-300 text-red-600 hover:bg-red-50"
-                                                                        >
-                                                                            Deactivate
-                                                                        </button>
-                                                                    ) : (
-                                                                        <button
-                                                                            type="button"
-                                                                            onClick={() =>
-                                                                                handleRestoreStudent(
-                                                                                    student
-                                                                                )
-                                                                            }
-                                                                            className="px-4 py-2 rounded-lg border border-emerald-300 text-emerald-700 hover:bg-emerald-50"
-                                                                        >
-                                                                            Activate
-                                                                        </button>
-                                                                    )}
                                                                 </div>
+
                                                             </td>
+
+
+
+
+
+
+
+
+
                                                         </tr>
                                                     );
                                                 })}

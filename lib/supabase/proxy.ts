@@ -58,6 +58,7 @@ const isPublicRoute =
     pathname === "/login" ||
     pathname === "/register" ||
     pathname === "/auth/confirm" ||
+    pathname === "/parent/auth/confirm" ||
     pathname === "/api/auth/student-login";
 
     const teacherVerifiedUserId =

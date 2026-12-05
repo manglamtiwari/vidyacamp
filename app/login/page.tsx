@@ -13,9 +13,19 @@ const supabase = createClient();
 export default function LoginPage() {
     const router = useRouter();
 
+    // const [identifier, setIdentifier] = useState("");
+    // const [username, setUsername] = useState("");
+    // const [password, setPassword] = useState("");
+
+    type LoginRole = "admin" | "teacher" | "student" | "parent";
+
+    const [loginRole, setLoginRole] = useState<LoginRole>("admin");
     const [identifier, setIdentifier] = useState("");
     const [username, setUsername] = useState("");
     const [password, setPassword] = useState("");
+
+    const isStudentLogin = loginRole === "student";
+    // const isParentLogin = loginRole === "parent";
 
     const [identifierValidation, setIdentifierValidation] = useState("");
     const [usernameValidation, setUsernameValidation] = useState("");
@@ -23,7 +33,7 @@ export default function LoginPage() {
     const [loginError, setLoginError] = useState("");
     const [isSubmitting, setIsSubmitting] = useState(false);
 
-    const isEmailLogin = identifier.includes("@");
+    // const isEmailLogin = identifier.includes("@");
 
     async function handleLogin(e: SyntheticEvent<HTMLFormElement>) {
         e.preventDefault();
@@ -39,12 +49,21 @@ export default function LoginPage() {
         if (!loginId) {
             setIdentifierValidation("Please enter your email or school code.");
             hasError = true;
-        } else if (isEmailLogin && !isValidEmail(loginId)) {
+            // } else if (isEmailLogin && !isValidEmail(loginId)) {
+            //         } else if (
+            //     (loginRole === "admin" || loginRole === "teacher" ||
+            //         (loginRole === "parent" && loginId.includes("@"))) &&
+            //     !isValidEmail(loginId)
+            // ) {
+        } else if (
+            !isStudentLogin && !isValidEmail(loginId)
+        ) {
             setIdentifierValidation("Please enter a valid email address.");
             hasError = true;
         }
 
-        if (!isEmailLogin && !username.trim()) {
+        // if (!isEmailLogin && !username.trim()) {
+        if (isStudentLogin && !username.trim()) {
             setUsernameValidation("Please enter your username.");
             hasError = true;
         }
@@ -62,7 +81,7 @@ export default function LoginPage() {
             let loginEmail = loginId;
 
             // Student login: resolve school code + username to internal email.
-            if (!isEmailLogin) {
+            if (isStudentLogin) {
                 const response = await fetch("/api/auth/student-login", {
                     method: "POST",
                     headers: {
@@ -115,6 +134,15 @@ export default function LoginPage() {
                 return;
             }
 
+            if (membership.role !== loginRole) {
+                await supabase.auth.signOut();
+                setLoginError(
+                    `This account does not belong to the selected role: ${loginRole}.`
+                );
+                setIsSubmitting(false);
+                return;
+            }
+
             if (membership.role === "admin") {
                 router.push("/admin/dashboard");
                 return;
@@ -131,52 +159,90 @@ export default function LoginPage() {
             // }
 
             if (membership.role === "student") {
-    // Get the authenticated student's session.
-    const {
-        data: { session },
-    } = await supabase.auth.getSession();
+                // Get the authenticated student's session.
+                const {
+                    data: { session },
+                } = await supabase.auth.getSession();
 
-    if (!session?.access_token) {
-        await supabase.auth.signOut();
-        setLoginError("Session not found. Please try again.");
-        setIsSubmitting(false);
-        return;
-    }
+                if (!session?.access_token) {
+                    await supabase.auth.signOut();
+                    setLoginError("Session not found. Please try again.");
+                    setIsSubmitting(false);
+                    return;
+                }
 
-    // Check whether the student must change the temporary password.
-    const response = await fetch(
-        "/api/auth/student/change-password-complete",
-        {
-            method: "GET",
-            headers: {
-                Authorization: `Bearer ${session.access_token}`,
-            },
-            cache: "no-store",
-        }
-    );
+                // Check whether the student must change the temporary password.
+                const response = await fetch(
+                    "/api/auth/student/change-password-complete",
+                    {
+                        method: "GET",
+                        headers: {
+                            Authorization: `Bearer ${session.access_token}`,
+                        },
+                        cache: "no-store",
+                    }
+                );
 
-    const result = await response.json();
+                const result = await response.json();
 
-    if (!response.ok) {
-        await supabase.auth.signOut();
-        setLoginError(
-            result.error || "Could not verify student account."
-        );
-        setIsSubmitting(false);
-        return;
-    }
+                if (!response.ok) {
+                    await supabase.auth.signOut();
+                    setLoginError(
+                        result.error || "Could not verify student account."
+                    );
+                    setIsSubmitting(false);
+                    return;
+                }
 
-    if (result.mustChangePassword) {
-        router.replace("/student/change-password");
-        return;
-    }
+                if (result.mustChangePassword) {
+                    router.replace("/student/change-password");
+                    return;
+                }
 
-    router.replace("/student/dashboard");
-    return;
-}
+                router.replace("/student/dashboard");
+                return;
+            }
 
             if (membership.role === "parent") {
-                router.push("/parent/dashboard");
+                const {
+                    data: { session },
+                } = await supabase.auth.getSession();
+
+                if (!session?.access_token) {
+                    await supabase.auth.signOut();
+                    setLoginError("Session not found. Please try again.");
+                    setIsSubmitting(false);
+                    return;
+                }
+
+                const response = await fetch(
+                    "/api/auth/parent/change-password-complete",
+                    {
+                        method: "GET",
+                        headers: {
+                            Authorization: `Bearer ${session.access_token}`,
+                        },
+                        cache: "no-store",
+                    }
+                );
+
+                const result = await response.json();
+
+                if (!response.ok) {
+                    await supabase.auth.signOut();
+                    setLoginError(
+                        result.error || "Could not verify parent account."
+                    );
+                    setIsSubmitting(false);
+                    return;
+                }
+
+                if (result.mustChangePassword) {
+                    router.replace("/parent/change-password");
+                    return;
+                }
+
+                router.replace("/parent/dashboard");
                 return;
             }
 
@@ -199,17 +265,50 @@ export default function LoginPage() {
                     </h1>
 
                     <div className="mb-4">
+                        <label className="block text-sm font-medium mb-2">
+                            Login As
+                        </label>
+
+                        <select
+                            value={loginRole}
+                            onChange={(e) => {
+                                setLoginRole(e.target.value as LoginRole);
+                                setIdentifier("");
+                                setUsername("");
+                                setPassword("");
+                                setIdentifierValidation("");
+                                setUsernameValidation("");
+                                setPasswordValidation("");
+                                setLoginError("");
+                            }}
+                            className="w-full border rounded-md p-3"
+                        >
+                            <option value="admin">Admin</option>
+                            <option value="teacher">Teacher</option>
+                            <option value="student">Student</option>
+                            <option value="parent">Parent</option>
+                        </select>
+                    </div>
+
+                    <div className="mb-4">
                         <label
                             htmlFor="identifier"
                             className="block text-sm font-medium mb-2"
                         >
-                            Email / School Code
+                            {/* Email / School Code */}
+                            {isStudentLogin ? "School Code" : "Email Address"}
+
                         </label>
 
                         <input
                             id="identifier"
-                            type="text"
-                            placeholder="Enter email or school code"
+                            type={isStudentLogin ? "text" : "email"}
+                            // placeholder="Enter email or school code"
+                            placeholder={
+                                isStudentLogin
+                                    ? "Enter school code"
+                                    : "Enter email address"
+                            }
                             className="w-full border rounded-md p-3"
                             value={identifier}
                             onChange={(e) => setIdentifier(e.target.value)}
@@ -222,7 +321,7 @@ export default function LoginPage() {
                         )}
                     </div>
 
-                    {!isEmailLogin && identifier.trim() !== "" && (
+                    {isStudentLogin && (
                         <div className="mb-4">
                             <label
                                 htmlFor="username"

@@ -1,6 +1,6 @@
 import { getCurrentSchoolMembership } from "@/lib/getCurrentSchoolMembership";
 
-export type UserRole = "admin" | "teacher" | "student";
+export type UserRole = "admin" | "teacher" | "student" | "parent";
 
 export async function getUserRole(): Promise<UserRole | null> {
     const { membership, error } =
@@ -15,5 +15,16 @@ export async function getUserRole(): Promise<UserRole | null> {
         return null;
     }
 
-    return membership.role;
+    const role = membership.role;
+
+    if (
+        role !== "admin" &&
+        role !== "teacher" &&
+        role !== "student" &&
+        role !== "parent"
+    ) {
+        return null;
+    }
+
+    return role;
 }

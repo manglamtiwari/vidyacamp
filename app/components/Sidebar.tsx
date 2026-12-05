@@ -4,6 +4,7 @@ import {
     LayoutDashboard,
     Users,
     UserPlus,
+    ShieldCheck,
     BookOpen,
     Megaphone,
     CalendarDays,
@@ -19,7 +20,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase/client";
-type UserRole = "admin" | "teacher" | "student";
+type UserRole = "admin" | "teacher" | "student" | "parent";
 
 export default function Sidebar() {
     const router = useRouter();
@@ -70,8 +71,6 @@ export default function Sidebar() {
             setSchoolName(school.school_name);
         }
 
-        getUserDetails();
-
 
         getUserDetails();
     }, [router]);
@@ -81,7 +80,9 @@ export default function Sidebar() {
             ? "/admin/dashboard"
             : userRole === "teacher"
                 ? "/teacher/dashboard"
-                : "/student/dashboard";
+                : userRole === "parent"
+                    ? "/parent/dashboard"
+                    : "/student/dashboard";
 
     async function handleLogout() {
         if (isLoggingOut) {
@@ -155,6 +156,17 @@ export default function Sidebar() {
                     >
                         <Users size={20} />
                         People
+                    </Link>
+                )}
+
+                {/* Account Setup - ADMIN ONLY */}
+                {userRole === "admin" && (
+                    <Link
+                        href="/admin/account-setup"
+                        className="flex items-center gap-3 p-3 rounded-lg hover:bg-emerald-50"
+                    >
+                        <ShieldCheck size={20} />
+                        Account Setup
                     </Link>
                 )}
 

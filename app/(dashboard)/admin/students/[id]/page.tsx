@@ -1,7 +1,7 @@
 
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 
@@ -95,6 +95,34 @@ export default function StudentProfilePage() {
     const [student, setStudent] = useState<Student | null>(null);
     const [isLoading, setIsLoading] = useState(true);
     const [errorMessage, setErrorMessage] = useState("");
+    const [isGeneratingParent, setIsGeneratingParent] = useState(false);
+    const [isParentActionsOpen, setIsParentActionsOpen] = useState(false);
+    const parentActionsRef = useRef<HTMLDivElement>(null);
+
+    useEffect(() => {
+    function handleClickOutside(event: MouseEvent) {
+        if (
+            parentActionsRef.current &&
+            !parentActionsRef.current.contains(event.target as Node)
+        ) {
+            setIsParentActionsOpen(false);
+        }
+    }
+
+    document.addEventListener("mousedown", handleClickOutside);
+
+    return () => {
+        document.removeEventListener("mousedown", handleClickOutside);
+    };
+}, []);
+
+    const [parentAccountMessage, setParentAccountMessage] = useState("");
+    const [isResendingParentInvite, setIsResendingParentInvite] = useState(false);
+    const [isSendingParentReset, setIsSendingParentReset] = useState(false);
+    const [parentCredentials, setParentCredentials] = useState<{
+        email: string;
+        temporaryPassword: string;
+    } | null>(null);
 
     useEffect(() => {
         let isMounted = true;
@@ -196,6 +224,190 @@ export default function StudentProfilePage() {
         };
     }, [studentId]);
 
+    async function handleGenerateParentAccount() {
+        if (!student) return;
+
+        if (
+            !student.parent_name?.trim() ||
+            !student.parent_email?.trim() ||
+            !["father", "mother", "guardian"].includes(
+                student.parent_relationship
+            )
+        ) {
+            setParentAccountMessage(
+                "Please save the parent name, email and relationship in the student record first."
+            );
+            return;
+        }
+
+        const confirmed = window.confirm(
+            `Generate or link a parent account for ${student.name}?`
+        );
+
+        if (!confirmed) return;
+
+        setIsGeneratingParent(true);
+        setParentAccountMessage("");
+        setParentCredentials(null);
+
+        try {
+            const {
+                data: { session },
+            } = await supabase.auth.getSession();
+
+            if (!session?.access_token) {
+                throw new Error("Your session has expired. Please log in again.");
+            }
+
+            const response = await fetch(
+                "/api/admin/generate-parent-account",
+                {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json",
+                        Authorization: `Bearer ${session.access_token}`,
+                    },
+                    body: JSON.stringify({
+                        studentId,
+                    }),
+                }
+            );
+
+            const result = await response.json();
+
+            if (!response.ok) {
+                throw new Error(
+                    result.error || "Parent account generation failed."
+                );
+            }
+
+            setParentAccountMessage(result.message);
+
+            if (result.credentials) {
+                setParentCredentials(result.credentials);
+            }
+        } catch (error) {
+            console.error("Parent account generation error:", error);
+
+            setParentAccountMessage(
+                error instanceof Error
+                    ? error.message
+                    : "Parent account generation failed."
+            );
+        } finally {
+            setIsGeneratingParent(false);
+        }
+    }
+
+
+
+async function handleResendParentInvite() {
+    if (!student) return;
+
+    const confirmed = window.confirm(
+        `Resend the password setup email to ${student.parent_email}?`
+    );
+
+    if (!confirmed) return;
+
+    setIsResendingParentInvite(true);
+    setParentAccountMessage("");
+
+    try {
+        const {
+            data: { session },
+        } = await supabase.auth.getSession();
+
+        if (!session?.access_token) {
+            throw new Error("Your session has expired. Please log in again.");
+        }
+
+        const response = await fetch(
+            "/api/admin/resend-parent-invite",
+            {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    Authorization: `Bearer ${session.access_token}`,
+                },
+                body: JSON.stringify({ studentId }),
+            }
+        );
+
+        const result = await response.json();
+
+        if (!response.ok) {
+            throw new Error(
+                result.error || "Could not resend the setup email."
+            );
+        }
+
+        setParentAccountMessage(result.message);
+    } catch (error) {
+        console.error("Resend parent invitation error:", error);
+
+        setParentAccountMessage(
+            error instanceof Error
+                ? error.message
+                : "Could not resend the setup email."
+        );
+    } finally {
+        setIsResendingParentInvite(false);
+    }
+}
+
+async function handleSendParentPasswordReset() {
+    if (!student) return;
+
+    const confirmed = window.confirm(
+        `Send a password reset email to ${student.parent_email}?`
+    );
+
+    if (!confirmed) return;
+
+    setIsSendingParentReset(true);
+    setParentAccountMessage("");
+
+    try {
+        const {
+            data: { session },
+        } = await supabase.auth.getSession();
+
+        if (!session?.access_token) {
+            throw new Error("Your session has expired. Please log in again.");
+        }
+
+        const response = await fetch("/api/admin/reset-parent-password", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${session.access_token}`,
+            },
+            body: JSON.stringify({ studentId }),
+        });
+
+        const result = await response.json();
+
+        if (!response.ok) {
+            throw new Error(
+                result.error || "Could not send the password reset email."
+            );
+        }
+
+        setParentAccountMessage(result.message);
+    } catch (error) {
+        setParentAccountMessage(
+            error instanceof Error
+                ? error.message
+                : "Could not send the password reset email."
+        );
+    } finally {
+        setIsSendingParentReset(false);
+    }
+}
+
+
+
     if (isLoading) {
         return (
             <div className="p-6">
@@ -270,6 +482,115 @@ export default function StudentProfilePage() {
                 </div>
 
                 <div className="flex flex-wrap gap-3">
+
+                    {/* <button
+                        type="button"
+                        onClick={handleGenerateParentAccount}
+                        disabled={isGeneratingParent || !student.is_active}
+                        className="rounded-lg bg-blue-600 px-5 py-3 font-medium text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                        {isGeneratingParent
+                            ? "Generating..."
+                            : "Generate Parent Account"}
+                    </button>
+
+                    {student.parent_name && student.parent_email && (
+    <button
+        type="button"
+        onClick={handleResendParentInvite}
+        disabled={isResendingParentInvite || !student.is_active}
+        className="rounded-lg bg-amber-500 px-5 py-3 font-medium text-white transition hover:bg-amber-600 disabled:cursor-not-allowed disabled:opacity-50"
+    >
+        {isResendingParentInvite
+            ? "Sending..."
+            : "Resend Setup Email"}
+    </button>
+    
+    
+)}
+<button
+    type="button"
+    onClick={handleSendParentPasswordReset}
+    disabled={isSendingParentReset || !student.is_active}
+    className="rounded-lg bg-purple-600 px-5 py-3 font-medium text-white transition hover:bg-purple-700 disabled:cursor-not-allowed disabled:opacity-50"
+>
+    {isSendingParentReset
+        ? "Sending..."
+        : "Send Password Reset"}
+</button> */}
+
+
+
+<div className="relative" ref={parentActionsRef}>
+    <button
+        type="button"
+        onClick={() => setIsParentActionsOpen((prev) => !prev)}
+        aria-expanded={isParentActionsOpen}
+        aria-haspopup="true"
+       
+        className="flex items-center gap-2 rounded-lg bg-emerald-600 px-5 py-3 font-medium text-white transition hover:bg-emerald-700"
+
+    //     className="flex items-center gap-2 rounded-lg bg-blue-600 px-5 py-3 font-medium text-white transition hover:bg-blue-700"
+    
+    >
+        Parent Account Actions
+        <span>{isParentActionsOpen ? "▲" : "▼"}</span>
+    </button>
+
+    {isParentActionsOpen && (
+        <div className="absolute right-0 z-50 mt-2 w-64 overflow-hidden rounded-lg border border-gray-200 bg-white py-2 shadow-lg">
+
+            <button
+                type="button"
+                onClick={() => {
+                    setIsParentActionsOpen(false);
+                    void handleGenerateParentAccount();
+                }}
+                disabled={isGeneratingParent || !student.is_active}
+                className="block w-full px-4 py-3 text-left text-sm text-gray-700 hover:bg-gray-100 disabled:opacity-50"
+            >
+                {isGeneratingParent
+                    ? "Generating..."
+                    : "Generate / Link Parent Account"}
+            </button>
+
+            {student.parent_name && student.parent_email && (
+                <>
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setIsParentActionsOpen(false);
+                            void handleResendParentInvite();
+                        }}
+                        disabled={isResendingParentInvite || !student.is_active}
+                        className="block w-full px-4 py-3 text-left text-sm text-gray-700 hover:bg-gray-100 disabled:opacity-50"
+                    >
+                        {isResendingParentInvite
+                            ? "Sending..."
+                            : "Resend Setup Email"}
+                    </button>
+
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setIsParentActionsOpen(false);
+                            void handleSendParentPasswordReset();
+                        }}
+                        disabled={isSendingParentReset || !student.is_active}
+                        className="block w-full px-4 py-3 text-left text-sm text-gray-700 hover:bg-gray-100 disabled:opacity-50"
+                    >
+                        {isSendingParentReset
+                            ? "Sending..."
+                            : "Send Password Reset"}
+                    </button>
+                </>
+            )}
+        </div>
+    )}
+</div>
+
+
+
                     <button
                         type="button"
                         onClick={() =>
@@ -291,6 +612,46 @@ export default function StudentProfilePage() {
             </div>
 
             {/* Personal information */}
+            {parentAccountMessage && (
+                <div className="mt-6 rounded-xl border border-gray-200 bg-white p-5">
+                    <p className="font-medium text-gray-800">
+                        {parentAccountMessage}
+                    </p>
+
+                    {parentCredentials && (
+                        <div className="mt-4 rounded-lg bg-emerald-50 p-4">
+                            <h3 className="font-semibold text-emerald-800">
+                                New Parent Login Credentials
+                            </h3>
+
+                            <p className="mt-3 text-sm text-gray-700">
+                                Email: {parentCredentials.email}
+                            </p>
+
+                            <p className="mt-2 text-sm text-gray-700">
+                                Temporary Password: {parentCredentials.temporaryPassword}
+                            </p>
+
+                            <p className="mt-3 text-xs text-emerald-800">
+                                Please share these credentials securely with the parent.
+                                The parent must change the temporary password after login.
+                            </p>
+
+                            <button
+                                type="button"
+                                onClick={() =>
+                                    navigator.clipboard.writeText(
+                                        `Email: ${parentCredentials.email}\nTemporary Password: ${parentCredentials.temporaryPassword}`
+                                    )
+                                }
+                                className="mt-3 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-700"
+                            >
+                                Copy Credentials
+                            </button>
+                        </div>
+                    )}
+                </div>
+            )}
             <Section title="Personal Information">
                 <Detail label="Full Name" value={student.name} />
                 <Detail label="Registration No." value={student.registration_no} />
@@ -349,6 +710,10 @@ export default function StudentProfilePage() {
                 <Detail label="Parent Name" value={student.parent_name} />
                 <Detail label="Parent Phone" value={student.parent_phone} />
                 <Detail label="Parent Email" value={student.parent_email} />
+                <Detail
+                    label="Selected Parent Relationship"
+                    value={student.parent_relationship}
+                />
 
                 <Detail label="Father's Name" value={student.father_name} />
                 <Detail label="Father's Phone" value={student.father_phone} />
